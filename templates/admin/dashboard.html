@@ -38,17 +38,50 @@
                 <div class="card border-0 shadow-sm">
                     <div class="card-body p-4">
                         <div class="d-flex justify-content-between align-items-center mb-3">
-                            <h1 class="h5 mb-0">Số hồ câu theo quận/huyện</h1>
+                            <h1 class="h5 mb-0">Doanh thu theo hồ câu </h1>
                             <a href="{{ url_for('admin.ponds') }}" class="btn btn-sm btn-outline-primary">Quản lý hồ câu</a>
                         </div>
-                        <div class="list-group list-group-flush">
-                            {% for district_name, count in ponds_by_district %}
-                                <div class="list-group-item px-0 d-flex justify-content-between">
-                                    <span>{{ district_name }}</span>
-                                    <strong>{{ count }}</strong>
-                                </div>
-                            {% endfor %}
-                        </div>
+                        <canvas id="revenueChart"></canvas>
+                        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+                        <script>
+                            const ctx = document.getElementById('revenueChart').getContext('2d');
+                            const labels = [{% for name, revenue in revenue_by_pond %}'{{ name }}'{{ "," if not loop.last else "" }}{% endfor %}];
+                            const data = [{% for name, revenue in revenue_by_pond %}{{ revenue or 0 }}{{ "," if not loop.last else "" }}{% endfor %}];
+                            new Chart(ctx, {
+                                type: 'doughnut',
+                                data: {
+                                    labels: labels,
+                                    datasets: [{
+                                        data: data,
+                                        backgroundColor: [
+                                            '#FF6384',
+                                            '#36A2EB',
+                                            '#FFCE56',
+                                            '#4BC0C0',
+                                            '#9966FF',
+                                            '#FF9F40',
+                                            '#FF6384',
+                                            '#C9CBCF'
+                                        ]
+                                    }]
+                                },
+                                options: {
+                                    responsive: true,
+                                    plugins: {
+                                        legend: {
+                                            position: 'bottom'
+                                        },
+                                        tooltip: {
+                                            callbacks: {
+                                                label: function(context) {
+                                                    return context.label + ': ' + context.parsed + ' VND';
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                        </script>
                     </div>
                 </div>
             </div>

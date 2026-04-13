@@ -1,112 +1,157 @@
-from datetime import date, datetime, timedelta
+from datetime import datetime, timezone
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from extensions import db
 from forms import BookingForm, ReviewForm, SearchForm
-from models import Booking, District, FishingPond, Payment, Promotion, Review
+from models import Booking, District, FishingPond, Payment, Review
 
 
 main_bp = Blueprint("main", __name__)
 
-DISTRICT_COORDS = {
-    "Ba Dinh": (21.0338, 105.8142),
-    "Hoan Kiem": (21.0287, 105.8523),
-    "Dong Da": (21.0180, 105.8290),
-    "Hai Ba Trung": (21.0059, 105.8575),
-    "Cau Giay": (21.0362, 105.7905),
-    "Thanh Xuan": (20.9965, 105.8099),
-    "Hoang Mai": (20.9744, 105.8640),
-    "Long Bien": (21.0481, 105.8888),
-    "Ha Dong": (20.9714, 105.7788),
-    "Nam Tu Liem": (21.0126, 105.7658),
-    "Bac Tu Liem": (21.0712, 105.7618),
-    "Tay Ho": (21.0700, 105.8180),
-    "Soc Son": (21.2608, 105.8483),
-    "Dong Anh": (21.1368, 105.8486),
-    "Gia Lam": (21.0289, 105.9350),
-    "Thanh Tri": (20.9367, 105.8464),
-    "Hoai Duc": (21.0332, 105.7075),
-    "Quoc Oai": (20.9835, 105.6412),
-    "Chuong My": (20.8834, 105.6647),
-    "Thuong Tin": (20.8562, 105.8626),
-    "Phu Xuyen": (20.7306, 105.9089),
-    "Son Tay": (21.1383, 105.5061),
-    "Ba Vi": (21.1936, 105.4230),
-    "My Duc": (20.7248, 105.7173),
-    "Ung Hoa": (20.7302, 105.7743),
-}
-
 
 @main_bp.app_context_processor
 def inject_globals():
-    return {"current_year": datetime.utcnow().year}
+    return {"current_year": datetime.now(timezone.utc).year}
 
 
-def _public_pond_query():
-    return FishingPond.query.filter_by(approved=True, status="open")
+def _slot_capacity(pond):
+    return min(pond.available_slots, pond.total_slots)
 
 
-def _serialize_pond(pond):
-    return {
-        "id": pond.id,
-        "name": pond.name,
-        "district": pond.district.name,
-        "address": pond.address,
-        "description": pond.description or "Chưa có mô tả chi tiết.",
-        "price_per_slot": pond.price_per_slot,
-        "available_slots": pond.available_slots,
-        "image": pond.primary_image,
-        "detail_url": url_for("main.pond_detail", pond_id=pond.id),
-    }
+def _parse_minutes(time_value):
+    cleaned = str(time_value or "").strip()
+    hour, minute = cleaned.split(":", 1)
+    return int(hour) * 60 + int(minute)
 
 
-def _weekly_schedule(pond):
-    schedule = []
-    for offset in range(7):
-        target_date = date.today() + timedelta(days=offset)
-        day_bookings = [
-            booking
-            for booking in pond.bookings
-            if booking.booking_date == target_date and booking.status in {"pending", "confirmed"}
-        ]
-        booked_slots = sum(item.slot_count for item in day_bookings)
-        remain_slots = max(pond.total_slots - booked_slots, 0)
-        schedule.append(
-            {
-                "date": target_date,
-                "booked_slots": booked_slots,
-                "remain_slots": remain_slots,
-                "is_full": remain_slots == 0,
-            }
-        )
-    return schedule
+def _format_time(minutes_value):
+    return f"{(minutes_value // 60) % 24:02d}:{minutes_value % 60:02d}"
+
+
+def _requested_slot_times(start_time, duration_hours):
+    start_minutes = _parse_minutes(start_time)
+    return [_format_time(start_minutes + index * 60) for index in range(duration_hours)]
+
+
+def _booking_occupies_slot(booking, slot_time):
+    slot_minutes = _parse_minutes(slot_time)
+    booking_start = _parse_minutes(booking.start_time)
+    booking_end = booking_start + (booking.duration_hours or 1) * 60
+    return booking_start <= slot_minutes < booking_end
+
+
+def _slot_usage(pond_id, booking_date, slot_time, exclude_booking_id=None):
+    confirmed_bookings = Booking.query.filter_by(
+        pond_id=pond_id,
+        booking_date=booking_date,
+        status="confirmed",
+    ).all()
+    usage = 0
+    for booking in confirmed_bookings:
+        if exclude_booking_id is not None and booking.id == exclude_booking_id:
+            continue
+        if _booking_occupies_slot(booking, slot_time):
+            usage += booking.slot_count
+    return usage
+
+
+def _remaining_slots(pond, booking_date, start_time, duration_hours, exclude_booking_id=None):
+    slot_times = _requested_slot_times(start_time, duration_hours)
+    remaining_by_slot = [
+        _slot_capacity(pond) - _slot_usage(pond.id, booking_date, slot_time, exclude_booking_id=exclude_booking_id)
+        for slot_time in slot_times
+    ]
+    return min(remaining_by_slot) if remaining_by_slot else _slot_capacity(pond)
+
+
+def _build_time_slot_choices(pond):
+    try:
+        start_minutes = _parse_minutes(pond.open_time)
+        end_minutes = _parse_minutes(pond.close_time)
+    except (AttributeError, ValueError):
+        fallback_slots = ["06:00", "06:30", "08:00", "10:00", "10:30", "12:00", "14:00", "16:00", "18:00"]
+        return [(slot, slot) for slot in fallback_slots]
+
+    if end_minutes <= start_minutes:
+        end_minutes = start_minutes + 12 * 60
+
+    choices = []
+    current = start_minutes
+    while current + 60 <= end_minutes:
+        value = _format_time(current)
+        choices.append((value, value))
+        current += 30
+
+    return choices or [("06:00", "06:00")]
+
+
+def _is_valid_time_slot_for_pond(pond, start_time):
+    try:
+        start_minutes = _parse_minutes(start_time)
+        open_minutes = _parse_minutes(pond.open_time)
+        close_minutes = _parse_minutes(pond.close_time)
+    except (AttributeError, IndexError, ValueError):
+        return False
+    return open_minutes <= start_minutes < close_minutes
+
+
+def _can_finish_within_pond_hours(pond, start_time, duration_hours):
+    try:
+        start_minutes = _parse_minutes(start_time)
+        close_minutes = _parse_minutes(pond.close_time)
+    except (AttributeError, IndexError, ValueError):
+        return False
+    return start_minutes + duration_hours * 60 <= close_minutes
+
+
+def _build_duration_choices(pond, start_time):
+    if not start_time:
+        return [(1, "1 giờ")]
+    try:
+        start_minutes = _parse_minutes(start_time)
+        close_minutes = _parse_minutes(pond.close_time)
+    except (AttributeError, IndexError, ValueError):
+        return [(1, "1 giờ")]
+
+    max_duration = max((close_minutes - start_minutes) // 60, 0)
+    if max_duration < 1:
+        return [(1, "1 giờ")]
+
+    return [
+        (hours, f"{hours} giờ")
+        for hours in range(1, max_duration + 1)
+    ]
 
 
 @main_bp.route("/")
 def index():
     featured_ponds = (
-        _public_pond_query()
-        .filter_by(featured=True)
+        FishingPond.query.filter_by(approved=True, featured=True)
         .order_by(FishingPond.created_at.desc())
         .limit(6)
         .all()
     )
-    top_ponds = sorted(
-        _public_pond_query().all(),
-        key=lambda pond: (
-            len([item for item in pond.bookings if item.status == "confirmed"]),
-            len(pond.fishing_activities),
-            pond.average_rating,
-        ),
-        reverse=True,
-    )[:5]
     districts = District.query.order_by(District.name.asc()).all()
+    featured_ponds_payload = [
+        {
+            "id": pond.id,
+            "name": pond.name,
+            "district": pond.district.name,
+            "address": pond.address,
+            "description": pond.description or "Chua co mo ta chi tiet.",
+            "price_per_slot": pond.price_per_slot,
+            "available_slots": pond.available_slots,
+            "image": pond.primary_image,
+            "detail_url": url_for("main.pond_detail", pond_id=pond.id),
+        }
+        for pond in featured_ponds
+    ]
     return render_template(
         "main/index.html",
-        featured_ponds_payload=[_serialize_pond(pond) for pond in featured_ponds],
-        top_ponds=top_ponds,
+        featured_ponds=featured_ponds,
+        featured_ponds_payload=featured_ponds_payload,
         districts=districts,
     )
 
@@ -114,11 +159,12 @@ def index():
 @main_bp.route("/ponds")
 def pond_list():
     form = SearchForm(request.args, meta={"csrf": False})
-    form.district_id.choices = [(0, "Tất cả quận/huyện")] + [
-        (district.id, district.name) for district in District.query.order_by(District.name.asc()).all()
+    form.district_id.choices = [(0, "Tat ca quan/huyen")] + [
+        (district.id, district.name)
+        for district in District.query.order_by(District.name.asc()).all()
     ]
 
-    query = _public_pond_query()
+    query = FishingPond.query.filter_by(approved=True)
     if form.name.data:
         query = query.filter(FishingPond.name.ilike(f"%{form.name.data.strip()}%"))
     if form.district_id.data:
@@ -133,135 +179,100 @@ def pond_list():
         query = query.filter(FishingPond.price_per_slot <= form.max_price.data)
 
     ponds = query.order_by(FishingPond.featured.desc(), FishingPond.created_at.desc()).all()
-    map_ponds = []
-    for pond in ponds:
-        coords = DISTRICT_COORDS.get(pond.district.name)
-        if coords:
-            map_ponds.append(
-                {
-                    "name": pond.name,
-                    "district": pond.district.name,
-                    "address": pond.address,
-                    "price": pond.price_per_slot,
-                    "detail_url": url_for("main.pond_detail", pond_id=pond.id),
-                    "lat": coords[0],
-                    "lng": coords[1],
-                }
-            )
-    return render_template("main/pond_list.html", form=form, ponds=ponds, map_ponds=map_ponds)
+    return render_template("main/pond_list.html", form=form, ponds=ponds)
 
 
 @main_bp.route("/ponds/<int:pond_id>")
 def pond_detail(pond_id):
     pond = FishingPond.query.get_or_404(pond_id)
-    can_view_hidden_pond = current_user.is_authenticated and current_user.id == pond.owner_id
-    if not pond.approved and not can_view_hidden_pond:
-        flash("Hồ câu này chưa được duyệt.", "warning")
-        return redirect(url_for("main.pond_list"))
-    if pond.status != "open" and not can_view_hidden_pond:
-        flash("Hồ câu này đang ngừng hoạt động.", "warning")
+    if not pond.approved and (not current_user.is_authenticated or current_user.id != pond.owner_id):
+        flash("Ho cau nay chua duoc duyet.", "warning")
         return redirect(url_for("main.pond_list"))
 
-    reviews = (
-        Review.query.filter_by(pond_id=pond.id, status="approved")
-        .order_by(Review.created_at.desc())
-        .all()
-    )
-    active_promotions = [
-        promotion
-        for promotion in pond.promotions
-        if promotion.is_active and promotion.start_date <= date.today() <= promotion.end_date
-    ]
-    return render_template(
-        "main/pond_detail.html",
-        pond=pond,
-        reviews=reviews,
-        active_promotions=active_promotions,
-        review_form=ReviewForm(),
-        weekly_schedule=_weekly_schedule(pond),
-    )
+    reviews = Review.query.filter_by(pond_id=pond.id).order_by(Review.created_at.desc()).all()
+
+    form = None
+    if current_user.is_authenticated and current_user.is_customer:
+        form = ReviewForm()
+
+    return render_template("main/pond_detail.html", pond=pond, reviews=reviews, form=form)
 
 
-@main_bp.route("/ponds/<int:pond_id>/reviews", methods=["POST"])
+@main_bp.route("/ponds/<int:pond_id>/review", methods=["GET", "POST"])
 @login_required
 def submit_review(pond_id):
+    if current_user.is_owner or current_user.is_admin:
+        flash("Tai khoan nay khong co quyen danh gia.", "warning")
+        return redirect(url_for("main.pond_detail", pond_id=pond_id))
+
     pond = FishingPond.query.get_or_404(pond_id)
+
     form = ReviewForm()
-    if not current_user.is_customer:
-        flash("Chỉ tài khoản người dùng mới có thể đánh giá hồ câu.", "warning")
-        return redirect(url_for("main.pond_detail", pond_id=pond.id))
     if form.validate_on_submit():
-        existing_review = Review.query.filter_by(user_id=current_user.id, pond_id=pond.id).first()
-        if existing_review:
-            existing_review.rating = form.rating.data
-            existing_review.comment = form.comment.data
-            existing_review.status = "approved"
-            flash("Đã cập nhật đánh giá của bạn.", "success")
-        else:
-            db.session.add(
-                Review(
-                    user_id=current_user.id,
-                    pond_id=pond.id,
-                    rating=form.rating.data,
-                    comment=form.comment.data,
-                    status="approved",
-                )
-            )
-            flash("Đã gửi đánh giá thành công.", "success")
+        review = Review(
+            user=current_user,
+            pond=pond,
+            rating=int(form.rating.data),
+            comment=form.comment.data or "",
+        )
+        db.session.add(review)
         db.session.commit()
-    else:
-        flash("Vui lòng nhập đầy đủ nội dung đánh giá.", "warning")
-    return redirect(url_for("main.pond_detail", pond_id=pond.id))
+        flash("Danh gia cua ban da duoc dang thanh cong.", "success")
+        return redirect(url_for("main.pond_detail", pond_id=pond_id))
+
+    reviews = Review.query.filter_by(pond_id=pond.id).order_by(Review.created_at.desc()).all()
+    return render_template("main/pond_detail.html", pond=pond, form=form, reviews=reviews)
 
 
 @main_bp.route("/ponds/<int:pond_id>/book", methods=["GET", "POST"])
 @login_required
 def create_booking(pond_id):
     if current_user.is_owner or current_user.is_admin:
-        flash("Tài khoản này không dùng để đặt chỗ như khách hàng.", "warning")
+        flash("Tai khoan nay khong dung de dat cho nhu khach hang.", "warning")
         return redirect(url_for("main.pond_detail", pond_id=pond_id))
 
     pond = FishingPond.query.get_or_404(pond_id)
     if not pond.approved:
-        flash("Hồ câu chưa sẵn sàng nhận đặt chỗ.", "warning")
-        return redirect(url_for("main.pond_detail", pond_id=pond_id))
-    if pond.status != "open":
-        flash("Hồ câu tạm ngừng hoạt động nên chưa thể nhận đặt chỗ.", "warning")
+        flash("Ho cau chua san sang nhan dat cho.", "warning")
         return redirect(url_for("main.pond_detail", pond_id=pond_id))
 
     form = BookingForm()
+    form.start_time.choices = _build_time_slot_choices(pond)
+    selected_start_time = request.form.get("start_time") or (form.start_time.choices[0][0] if form.start_time.choices else "")
+    form.duration_hours.choices = _build_duration_choices(pond, selected_start_time)
     if form.validate_on_submit():
-        active_promotion = next(
-            (
-                promotion
-                for promotion in pond.promotions
-                if promotion.is_active and promotion.start_date <= form.booking_date.data <= promotion.end_date
-            ),
-            None,
-        )
-        unit_price = pond.price_per_slot
-        if active_promotion:
-            unit_price = pond.price_per_slot * (100 - active_promotion.discount_percent) / 100
-        if form.slot_count.data > pond.available_slots:
-            flash("Số chỗ trống không đủ.", "danger")
+        start_time = (form.start_time.data or "").strip()
+        duration_hours = form.duration_hours.data
+
+        if not _is_valid_time_slot_for_pond(pond, start_time):
+            flash("Khung giờ này không hợp lệ với giờ mở cửa của hồ.", "warning")
+            return render_template("main/booking.html", form=form, pond=pond)
+
+        if not _can_finish_within_pond_hours(pond, start_time, duration_hours):
+            flash("Khung giờ bạn chọn cộng với số tiếng câu đang vượt quá giờ đóng cửa của hồ. Bạn thử giảm số tiếng hoặc chọn giờ sớm hơn nhé.", "warning")
+            return render_template("main/booking.html", form=form, pond=pond)
+
+        remaining_slots = _remaining_slots(pond, form.booking_date.data, start_time, duration_hours)
+        if form.slot_count.data > remaining_slots:
+            flash("Trong khoảng thời gian bạn chọn đang có ít nhất một khung giờ không còn đủ chỗ. Bạn thử giảm số lượng chỗ, giảm số tiếng câu hoặc chọn giờ khác nhé.", "warning")
         else:
-            total_price = unit_price * form.slot_count.data
+            total_price = pond.price_per_slot * form.slot_count.data * duration_hours
             booking = Booking(
                 user=current_user,
                 pond=pond,
                 booking_date=form.booking_date.data,
-                start_time=form.start_time.data,
+                start_time=start_time,
+                duration_hours=duration_hours,
                 slot_count=form.slot_count.data,
-                unit_price=unit_price,
+                unit_price=pond.price_per_slot,
                 total_price=total_price,
                 status="pending",
                 note=form.note.data,
             )
             payment = Payment(booking=booking, amount=total_price, method="cash", status="unpaid")
-            pond.available_slots -= form.slot_count.data
             db.session.add_all([booking, payment])
             db.session.commit()
-            flash("Đặt chỗ thành công. Chủ hồ sẽ xác nhận trong trang quản lý.", "success")
+            flash("Đã gửi yêu cầu đặt chỗ. Chủ hồ sẽ kiểm tra toàn bộ khung giờ bạn chọn trước khi xác nhận.", "success")
             return redirect(url_for("main.booking_history"))
     return render_template("main/booking.html", form=form, pond=pond)
 
@@ -278,17 +289,16 @@ def booking_history():
 def cancel_booking(booking_id):
     booking = Booking.query.get_or_404(booking_id)
     if booking.user_id != current_user.id:
-        flash("Bạn không có quyền thao tác với đơn này.", "danger")
+        flash("Ban khong co quyen thao tac voi don nay.", "danger")
         return redirect(url_for("main.booking_history"))
 
     if not booking.can_cancel:
-        flash("Đơn đặt chỗ không còn hợp lệ để hủy.", "warning")
+        flash("Don dat cho khong con hop le de huy.", "warning")
         return redirect(url_for("main.booking_history"))
 
     booking.status = "cancelled"
-    booking.pond.available_slots += booking.slot_count
     if booking.payment:
         booking.payment.status = "refunded"
     db.session.commit()
-    flash("Đã hủy đặt chỗ thành công.", "success")
+    flash("Da huy dat cho thanh cong.", "success")
     return redirect(url_for("main.booking_history"))

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from flask_login import UserMixin
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -7,9 +7,9 @@ from extensions import db, login_manager
 
 
 class TimestampMixin:
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now(timezone.utc), nullable=False)
     updated_at = db.Column(
-        db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+        db.DateTime, default=datetime.now(timezone.utc), onupdate=datetime.now(timezone.utc), nullable=False
     )
 
 
@@ -41,10 +41,14 @@ class User(UserMixin, TimestampMixin, db.Model):
     reviews = db.relationship("Review", back_populates="user", lazy=True)
 
     def set_password(self, password):
-        self.password_hash = generate_password_hash(password)
+        self.password_hash = generate_password_hash((password or "").strip(), method="pbkdf2:sha256")
 
     def check_password(self, password):
-        return check_password_hash(self.password_hash, password)
+        raw_password = (password or "").strip()
+        stored_password = self.password_hash or ""
+        if stored_password.startswith(("pbkdf2:", "scrypt:")):
+            return check_password_hash(stored_password, raw_password)
+        return stored_password == raw_password
 
     @property
     def is_admin(self):
@@ -117,9 +121,6 @@ class FishingPond(TimestampMixin, db.Model):
     fishing_activities = db.relationship(
         "FishingActivity", back_populates="pond", cascade="all, delete-orphan", lazy=True
     )
-    promotions = db.relationship(
-        "Promotion", back_populates="pond", cascade="all, delete-orphan", lazy=True
-    )
 
     @property
     def primary_image(self):
@@ -128,11 +129,12 @@ class FishingPond(TimestampMixin, db.Model):
             return primary.image_url
         if self.images:
             return self.images[0].image_url
-        return "https://images.unsplash.com/photo-1506744038136-46273834b3fb"
+        # Ảnh hồ cá mặc định (hồ cá có người câu)
+        return "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?auto=format&fit=crop&w=1200&q=80"
 
     @property
     def average_rating(self):
-        approved_reviews = [item.rating for item in self.reviews if item.status == "approved"]
+        approved_reviews = [review.rating for review in self.reviews if review.status == "approved"]
         if not approved_reviews:
             return 0
         return round(sum(approved_reviews) / len(approved_reviews), 1)
@@ -194,6 +196,7 @@ class Booking(TimestampMixin, db.Model):
     pond_id = db.Column(db.Integer, db.ForeignKey("fishing_ponds.id"), nullable=False)
     booking_date = db.Column(db.Date, nullable=False)
     start_time = db.Column(db.String(20), nullable=False)
+    duration_hours = db.Column(db.Integer, nullable=False, default=1)
     slot_count = db.Column(db.Integer, nullable=False, default=1)
     unit_price = db.Column(db.Float, nullable=False, default=0)
     total_price = db.Column(db.Float, nullable=False, default=0)
@@ -213,6 +216,30 @@ class Booking(TimestampMixin, db.Model):
     @property
     def can_cancel(self):
         return self.booking_date > date.today() and self.status in {"pending", "confirmed"}
+
+    @property
+    def status_label(self):
+        labels = {
+            "pending": "Chờ xác nhận",
+            "confirmed": "Đã xác nhận",
+            "cancelled": "Đã hủy",
+            "owner_cancelled": "Chủ hồ đã hủy",
+            "rejected_capacity": "Từ chối do hết chỗ",
+        }
+        return labels.get(self.status, self.status)
+
+    @property
+    def end_time(self):
+        try:
+            hour, minute = self.start_time.split(":", 1)
+            total_minutes = int(hour) * 60 + int(minute) + (self.duration_hours or 1) * 60
+            return f"{(total_minutes // 60) % 24:02d}:{total_minutes % 60:02d}"
+        except (AttributeError, ValueError):
+            return self.start_time
+
+    @property
+    def time_range_label(self):
+        return f"{self.start_time} - {self.end_time}"
 
 
 class Payment(TimestampMixin, db.Model):
@@ -241,21 +268,6 @@ class Review(TimestampMixin, db.Model):
 
     user = db.relationship("User", back_populates="reviews")
     pond = db.relationship("FishingPond", back_populates="reviews")
-
-
-class Promotion(TimestampMixin, db.Model):
-    __tablename__ = "promotions"
-
-    id = db.Column(db.Integer, primary_key=True)
-    pond_id = db.Column(db.Integer, db.ForeignKey("fishing_ponds.id"), nullable=False)
-    title = db.Column(db.String(150), nullable=False)
-    description = db.Column(db.Text)
-    discount_percent = db.Column(db.Float, default=0, nullable=False)
-    start_date = db.Column(db.Date, nullable=False)
-    end_date = db.Column(db.Date, nullable=False)
-    is_active = db.Column(db.Boolean, default=True, nullable=False)
-
-    pond = db.relationship("FishingPond", back_populates="promotions")
 
 
 class Image(TimestampMixin, db.Model):

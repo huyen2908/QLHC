@@ -1,14 +1,12 @@
-import csv
-from datetime import date, datetime, timedelta
+﻿from datetime import datetime, timezone
 from functools import wraps
-from io import StringIO
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for, Response
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import extract, func
 
 from extensions import db
-from forms import FishingActivityForm, PondFishTypeForm, PondForm, PondServiceForm, PromotionForm
+from forms import FishingActivityForm, PondFishTypeForm, PondForm, PondServiceForm
 from models import (
     Booking,
     District,
@@ -18,7 +16,7 @@ from models import (
     Image,
     PondFishType,
     PondService,
-    Promotion,
+    Review,
     Service,
 )
 
@@ -58,25 +56,76 @@ def _fish_type_choices():
     return [(fish_type.id, fish_type.name) for fish_type in fish_types]
 
 
-def _period_range(period):
-    today = date.today()
-    if period == "day":
-        start_date = today
-        end_date = today
-        label = f"Ngày {today.strftime('%d/%m/%Y')}"
-    elif period == "week":
-        start_date = today - timedelta(days=today.weekday())
-        end_date = start_date + timedelta(days=6)
-        label = f"Tuần {start_date.strftime('%d/%m')} - {end_date.strftime('%d/%m/%Y')}"
-    else:
-        start_date = today.replace(day=1)
-        if start_date.month == 12:
-            next_month = start_date.replace(year=start_date.year + 1, month=1, day=1)
-        else:
-            next_month = start_date.replace(month=start_date.month + 1, day=1)
-        end_date = next_month - timedelta(days=1)
-        label = f"Tháng {start_date.strftime('%m/%Y')}"
-    return start_date, end_date, label
+def _slot_capacity(pond):
+    return min(pond.available_slots, pond.total_slots)
+
+
+def _parse_minutes(time_value):
+    cleaned = str(time_value or "").strip()
+    hour, minute = cleaned.split(":", 1)
+    return int(hour) * 60 + int(minute)
+
+
+def _format_time(minutes_value):
+    return f"{(minutes_value // 60) % 24:02d}:{minutes_value % 60:02d}"
+
+
+def _requested_slot_times(start_time, duration_hours):
+    start_minutes = _parse_minutes(start_time)
+    return [_format_time(start_minutes + index * 60) for index in range(duration_hours or 1)]
+
+
+def _booking_occupies_slot(booking, slot_time):
+    slot_minutes = _parse_minutes(slot_time)
+    booking_start = _parse_minutes(booking.start_time)
+    booking_end = booking_start + (booking.duration_hours or 1) * 60
+    return booking_start <= slot_minutes < booking_end
+
+
+def _slot_usage_for_booking(booking, slot_time, exclude_booking_id=None):
+    confirmed_bookings = Booking.query.filter_by(
+        pond_id=booking.pond_id,
+        booking_date=booking.booking_date,
+        status="confirmed",
+    ).all()
+    usage = 0
+    for confirmed_booking in confirmed_bookings:
+        if exclude_booking_id is not None and confirmed_booking.id == exclude_booking_id:
+            continue
+        if _booking_occupies_slot(confirmed_booking, slot_time):
+            usage += confirmed_booking.slot_count
+    return usage
+
+
+def _remaining_slots_for_booking(booking, exclude_booking_id=None):
+    slot_times = _requested_slot_times(booking.start_time, booking.duration_hours)
+    remaining_by_slot = [
+        _slot_capacity(booking.pond) - _slot_usage_for_booking(booking, slot_time, exclude_booking_id=exclude_booking_id)
+        for slot_time in slot_times
+    ]
+    return min(remaining_by_slot) if remaining_by_slot else _slot_capacity(booking.pond)
+
+
+def _reject_conflicting_pending_bookings(reference_booking):
+    conflicted_bookings = (
+        Booking.query.filter(
+            Booking.id != reference_booking.id,
+            Booking.pond_id == reference_booking.pond_id,
+            Booking.booking_date == reference_booking.booking_date,
+            Booking.status == "pending",
+        )
+        .order_by(Booking.created_at.asc())
+        .all()
+    )
+    for pending_booking in conflicted_bookings:
+        overlaps = any(
+            slot_time in _requested_slot_times(reference_booking.start_time, reference_booking.duration_hours)
+            for slot_time in _requested_slot_times(pending_booking.start_time, pending_booking.duration_hours)
+        )
+        if overlaps and pending_booking.slot_count > _remaining_slots_for_booking(pending_booking):
+            pending_booking.status = "rejected_capacity"
+            if pending_booking.payment and pending_booking.payment.status != "paid":
+                pending_booking.payment.status = "cancelled"
 
 
 @owner_bp.route("/dashboard")
@@ -101,12 +150,8 @@ def dashboard():
         {"pond_name": pond.name, "activity_count": len(pond.fishing_activities)}
         for pond in ponds
     ]
-    pond_chart_labels = [item["pond_name"] for item in pond_activity_summary]
-    pond_chart_values = [item["activity_count"] for item in pond_activity_summary]
-    fish_chart_labels = list(fish_type_summary.keys())
-    fish_chart_values = list(fish_type_summary.values())
 
-    current_year = datetime.utcnow().year
+    current_year = datetime.now(timezone.utc).year
     monthly_rows = (
         db.session.query(extract("month", Booking.booking_date), func.sum(Booking.total_price))
         .filter(
@@ -131,170 +176,7 @@ def dashboard():
         total_fish_types=total_fish_types,
         fish_type_summary=fish_type_summary,
         pond_activity_summary=pond_activity_summary,
-        pond_chart_labels=pond_chart_labels,
-        pond_chart_values=pond_chart_values,
-        fish_chart_labels=fish_chart_labels,
-        fish_chart_values=fish_chart_values,
         monthly_revenue=monthly_revenue,
-    )
-
-
-@owner_bp.route("/reports")
-@owner_required
-def reports():
-    period = request.args.get("period", "month")
-    if period not in {"day", "week", "month"}:
-        period = "month"
-
-    selected_pond_id = request.args.get("pond_id", type=int)
-    start_date_param = request.args.get("start_date", "").strip()
-    end_date_param = request.args.get("end_date", "").strip()
-    ponds = FishingPond.query.filter_by(owner_id=current_user.id).order_by(FishingPond.name.asc()).all()
-    pond_choices = [(0, "Tất cả hồ câu")] + [(pond.id, pond.name) for pond in ponds]
-    pond_ids = [pond.id for pond in ponds]
-    if selected_pond_id and selected_pond_id in pond_ids:
-        pond_ids = [selected_pond_id]
-    else:
-        selected_pond_id = 0
-
-    if start_date_param and end_date_param:
-        try:
-            start_date = datetime.strptime(start_date_param, "%Y-%m-%d").date()
-            end_date = datetime.strptime(end_date_param, "%Y-%m-%d").date()
-            if start_date > end_date:
-                start_date, end_date = end_date, start_date
-            period_label = f"Từ {start_date.strftime('%d/%m/%Y')} đến {end_date.strftime('%d/%m/%Y')}"
-        except ValueError:
-            start_date, end_date, period_label = _period_range(period)
-            start_date_param = start_date.strftime("%Y-%m-%d")
-            end_date_param = end_date.strftime("%Y-%m-%d")
-    else:
-        start_date, end_date, period_label = _period_range(period)
-        start_date_param = start_date.strftime("%Y-%m-%d")
-        end_date_param = end_date.strftime("%Y-%m-%d")
-
-    bookings = (
-        Booking.query.filter(
-            Booking.pond_id.in_(pond_ids),
-            Booking.booking_date >= start_date,
-            Booking.booking_date <= end_date,
-        ).all()
-        if pond_ids
-        else []
-    )
-    activities = (
-        FishingActivity.query.filter(
-            FishingActivity.pond_id.in_(pond_ids),
-            FishingActivity.activity_date >= start_date,
-            FishingActivity.activity_date <= end_date,
-        ).all()
-        if pond_ids
-        else []
-    )
-
-    rows = []
-    total_revenue = 0
-    total_bookings = 0
-    total_activities = 0
-    active_ponds = 0
-
-    pond_map = {pond.id: pond for pond in ponds if pond.id in pond_ids}
-    for pond_id in pond_ids:
-        pond = pond_map.get(pond_id)
-        if not pond:
-            continue
-        pond_bookings = [item for item in bookings if item.pond_id == pond_id]
-        pond_activities = [item for item in activities if item.pond_id == pond_id]
-        revenue = sum(item.total_price for item in pond_bookings if item.status == "confirmed")
-        booking_count = len(pond_bookings)
-        activity_count = len(pond_activities)
-        if booking_count or activity_count or revenue:
-            active_ponds += 1
-        total_revenue += revenue
-        total_bookings += booking_count
-        total_activities += activity_count
-        rows.append(
-            {
-                "pond_name": pond.name,
-                "revenue": revenue,
-                "booking_count": booking_count,
-                "activity_count": activity_count,
-            }
-        )
-
-    rows.sort(key=lambda item: (item["revenue"], item["booking_count"], item["activity_count"]), reverse=True)
-
-    chart_labels = [item["pond_name"] for item in rows]
-    revenue_values = [item["revenue"] for item in rows]
-    booking_values = [item["booking_count"] for item in rows]
-    activity_values = [item["activity_count"] for item in rows]
-
-    timeline_labels = []
-    revenue_timeline = []
-    booking_timeline = []
-    activity_timeline = []
-
-    if period == "day":
-        timeline_points = [start_date]
-        timeline_labels = [start_date.strftime("%d/%m")]
-    elif period == "week":
-        timeline_points = [start_date + timedelta(days=offset) for offset in range(7)]
-        timeline_labels = [point.strftime("%a %d/%m") for point in timeline_points]
-    else:
-        timeline_points = []
-        cursor = start_date
-        while cursor <= end_date:
-            timeline_points.append(cursor)
-            cursor += timedelta(days=1)
-        timeline_labels = [point.strftime("%d/%m") for point in timeline_points]
-
-    for point in timeline_points:
-        point_bookings = [item for item in bookings if item.booking_date == point]
-        point_activities = [item for item in activities if item.activity_date == point]
-        revenue_timeline.append(sum(item.total_price for item in point_bookings if item.status == "confirmed"))
-        booking_timeline.append(len(point_bookings))
-        activity_timeline.append(len(point_activities))
-
-    export_mode = request.args.get("export")
-    if export_mode == "csv":
-        output = StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["Bao cao", period_label])
-        writer.writerow(["Ho cau", "Doanh thu", "Luot dat", "Luot hoat dong"])
-        for row in rows:
-            writer.writerow([row["pond_name"], row["revenue"], row["booking_count"], row["activity_count"]])
-        writer.writerow([])
-        writer.writerow(["Tong doanh thu", total_revenue])
-        writer.writerow(["Tong luot dat", total_bookings])
-        writer.writerow(["Tong luot hoat dong", total_activities])
-        filename = f"bao_cao_{period}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-        return Response(
-            output.getvalue(),
-            mimetype="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f"attachment; filename={filename}"},
-        )
-
-    return render_template(
-        "owner/reports.html",
-        period=period,
-        period_label=period_label,
-        selected_pond_id=selected_pond_id,
-        start_date_param=start_date_param,
-        end_date_param=end_date_param,
-        pond_choices=pond_choices,
-        rows=rows,
-        total_revenue=total_revenue,
-        total_bookings=total_bookings,
-        total_activities=total_activities,
-        active_ponds=active_ponds,
-        chart_labels=chart_labels,
-        revenue_values=revenue_values,
-        booking_values=booking_values,
-        activity_values=activity_values,
-        timeline_labels=timeline_labels,
-        revenue_timeline=revenue_timeline,
-        booking_timeline=booking_timeline,
-        activity_timeline=activity_timeline,
     )
 
 
@@ -324,9 +206,9 @@ def create_pond():
             price_per_slot=form.price_per_slot.data,
             total_slots=form.total_slots.data,
             available_slots=min(form.available_slots.data, form.total_slots.data),
-            status=form.status.data,
             featured=form.featured.data,
             approved=False,
+            status="open",
         )
         db.session.add(pond)
         db.session.flush()
@@ -359,7 +241,6 @@ def edit_pond(pond_id):
         pond.price_per_slot = form.price_per_slot.data
         pond.total_slots = form.total_slots.data
         pond.available_slots = min(form.available_slots.data, form.total_slots.data)
-        pond.status = form.status.data
         pond.featured = form.featured.data
         if form.image_url.data:
             primary = next((image for image in pond.images if image.is_primary), None)
@@ -422,85 +303,6 @@ def manage_services(pond_id):
 
     form.service_ids.data = [item.service_id for item in pond.services]
     return render_template("owner/service_form.html", form=form, pond=pond)
-
-
-@owner_bp.route("/promotions")
-@owner_required
-def promotions():
-    pond_ids = [pond.id for pond in FishingPond.query.filter_by(owner_id=current_user.id).all()]
-    items = (
-        Promotion.query.filter(Promotion.pond_id.in_(pond_ids))
-        .order_by(Promotion.created_at.desc())
-        .all()
-        if pond_ids
-        else []
-    )
-    return render_template("owner/promotions.html", promotions=items)
-
-
-@owner_bp.route("/promotions/create", methods=["GET", "POST"])
-@owner_required
-def create_promotion():
-    form = PromotionForm()
-    form.pond_id.choices = _owner_pond_choices()
-    if not form.pond_id.choices:
-        flash("Bạn cần tạo hồ câu trước khi thêm khuyến mãi.", "warning")
-        return redirect(url_for("owner.pond_management"))
-    if form.validate_on_submit():
-        pond = FishingPond.query.get_or_404(form.pond_id.data)
-        if pond.owner_id != current_user.id:
-            abort(403)
-        db.session.add(
-            Promotion(
-                pond_id=pond.id,
-                title=form.title.data,
-                description=form.description.data,
-                discount_percent=form.discount_percent.data,
-                start_date=form.start_date.data,
-                end_date=form.end_date.data,
-                is_active=True,
-            )
-        )
-        db.session.commit()
-        flash("Đã tạo khuyến mãi mới.", "success")
-        return redirect(url_for("owner.promotions"))
-    return render_template("owner/promotion_form.html", form=form, title="Thêm khuyến mãi")
-
-
-@owner_bp.route("/promotions/<int:promotion_id>/edit", methods=["GET", "POST"])
-@owner_required
-def edit_promotion(promotion_id):
-    promotion = Promotion.query.get_or_404(promotion_id)
-    if promotion.pond.owner_id != current_user.id:
-        abort(403)
-    form = PromotionForm(obj=promotion)
-    form.pond_id.choices = _owner_pond_choices()
-    if form.validate_on_submit():
-        pond = FishingPond.query.get_or_404(form.pond_id.data)
-        if pond.owner_id != current_user.id:
-            abort(403)
-        promotion.pond_id = pond.id
-        promotion.title = form.title.data
-        promotion.description = form.description.data
-        promotion.discount_percent = form.discount_percent.data
-        promotion.start_date = form.start_date.data
-        promotion.end_date = form.end_date.data
-        db.session.commit()
-        flash("Đã cập nhật khuyến mãi.", "success")
-        return redirect(url_for("owner.promotions"))
-    return render_template("owner/promotion_form.html", form=form, title="Cập nhật khuyến mãi")
-
-
-@owner_bp.route("/promotions/<int:promotion_id>/delete", methods=["POST"])
-@owner_required
-def delete_promotion(promotion_id):
-    promotion = Promotion.query.get_or_404(promotion_id)
-    if promotion.pond.owner_id != current_user.id:
-        abort(403)
-    db.session.delete(promotion)
-    db.session.commit()
-    flash("Đã xóa khuyến mãi.", "info")
-    return redirect(url_for("owner.promotions"))
 
 
 @owner_bp.route("/fish-types")
@@ -636,7 +438,7 @@ def create_activity():
             )
         )
         db.session.commit()
-        flash("Đã thêm hoạt động câu mới.", "success")
+        flash("Đã thêm hoạt ��ộng câu mới.", "success")
         return redirect(url_for("owner.activities"))
     return render_template("owner/activity_form.html", form=form, title="Thêm hoạt động câu")
 
@@ -699,11 +501,23 @@ def confirm_booking(booking_id):
     booking = Booking.query.get_or_404(booking_id)
     if booking.pond.owner_id != current_user.id:
         abort(403)
+    if booking.status != "pending":
+        flash("Đơn đặt chỗ này không còn ở trạng thái chờ xác nhận.", "warning")
+        return redirect(url_for("owner.bookings"))
+    remaining_slots = _remaining_slots_for_booking(booking, exclude_booking_id=booking.id)
+    if booking.slot_count > remaining_slots:
+        booking.status = "rejected_capacity"
+        if booking.payment and booking.payment.status != "paid":
+            booking.payment.status = "cancelled"
+        db.session.commit()
+        flash("Không thể xác nhận đơn vì khung giờ này không còn đủ chỗ. Đơn đã được từ chối.", "warning")
+        return redirect(url_for("owner.bookings"))
     booking.status = "confirmed"
-    booking.confirmed_at = datetime.utcnow()
+    booking.confirmed_at = datetime.now(timezone.utc)
     if booking.payment:
         booking.payment.status = "paid"
-        booking.payment.paid_at = datetime.utcnow()
+        booking.payment.paid_at = datetime.now(timezone.utc)
+    _reject_conflicting_pending_bookings(booking)
     db.session.commit()
     flash("Đã xác nhận đơn đặt chỗ.", "success")
     return redirect(url_for("owner.bookings"))
@@ -715,11 +529,160 @@ def cancel_booking(booking_id):
     booking = Booking.query.get_or_404(booking_id)
     if booking.pond.owner_id != current_user.id:
         abort(403)
-    if booking.status in {"pending", "confirmed"}:
-        booking.pond.available_slots += booking.slot_count
     booking.status = "owner_cancelled"
     if booking.payment:
         booking.payment.status = "refunded"
     db.session.commit()
     flash("Đã hủy đơn đặt chỗ.", "warning")
     return redirect(url_for("owner.bookings"))
+
+
+@owner_bp.route("/reviews")
+@owner_required
+def reviews():
+    pond_ids = [pond.id for pond in FishingPond.query.filter_by(owner_id=current_user.id).all()]
+    reviews = (
+        Review.query.filter(Review.pond_id.in_(pond_ids))
+        .order_by(Review.created_at.desc())
+        .all()
+        if pond_ids
+        else []
+    )
+    return render_template("owner/reviews.html", reviews=reviews)
+
+
+
+@owner_bp.route("/statistics")
+@owner_required
+def statistics():
+    from datetime import datetime, timedelta
+
+    date_from = request.args.get('date_from', (datetime.now() - timedelta(days=30)).date().isoformat())
+    date_to = request.args.get('date_to', datetime.now().date().isoformat())
+    group_by = request.args.get('group_by', 'month')
+
+    date_from = datetime.fromisoformat(date_from).date()
+    date_to = datetime.fromisoformat(date_to).date()
+
+    pond_ids = [pond.id for pond in FishingPond.query.filter_by(owner_id=current_user.id).all()]
+
+    # Total bookings
+    total_bookings = Booking.query.filter(
+        Booking.pond_id.in_(pond_ids),
+        Booking.booking_date >= date_from,
+        Booking.booking_date <= date_to
+    ).count() if pond_ids else 0
+
+    # Total hours
+    total_hours = db.session.query(db.func.sum(FishingActivity.duration_hours)).filter(
+        FishingActivity.pond_id.in_(pond_ids),
+        FishingActivity.activity_date >= date_from,
+        FishingActivity.activity_date <= date_to
+    ).scalar() or 0
+
+    # Total reviews
+    total_reviews = Review.query.filter(
+        Review.pond_id.in_(pond_ids),
+        Review.created_at >= datetime.combine(date_from, datetime.min.time()),
+        Review.created_at <= datetime.combine(date_to, datetime.max.time())
+    ).count() if pond_ids else 0
+
+    # Total revenue
+    total_revenue = db.session.query(db.func.sum(Booking.total_price)).filter(
+        Booking.pond_id.in_(pond_ids),
+        Booking.status == 'confirmed',
+        Booking.booking_date >= date_from,
+        Booking.booking_date <= date_to
+    ).scalar() or 0
+
+    # Top ponds
+    top_ponds = []
+    if pond_ids:
+        pond_revenues = db.session.query(
+            FishingPond.name,
+            db.func.sum(Booking.total_price).label('revenue')
+        ).join(Booking).filter(
+            Booking.pond_id.in_(pond_ids),
+            Booking.status == 'confirmed',
+            Booking.booking_date >= date_from,
+            Booking.booking_date <= date_to
+        ).group_by(FishingPond.id).order_by(db.desc('revenue')).limit(5).all()
+        top_ponds = [{'name': name, 'revenue': revenue or 0} for name, revenue in pond_revenues]
+
+    # Grouped data for chart
+    grouped_labels = []
+    grouped_values = []
+
+    if pond_ids:
+        if group_by == 'day':
+            query = db.session.query(
+                Booking.booking_date.label('date'),
+                func.sum(Booking.total_price).label('revenue')
+            ).filter(
+                Booking.pond_id.in_(pond_ids),
+                Booking.status == 'confirmed',
+                Booking.booking_date >= date_from,
+                Booking.booking_date <= date_to
+            ).group_by(Booking.booking_date).order_by(Booking.booking_date)
+        elif group_by == 'week':
+            query = db.session.query(
+                func.date_trunc('week', Booking.booking_date).label('date'),
+                func.sum(Booking.total_price).label('revenue')
+            ).filter(
+                Booking.pond_id.in_(pond_ids),
+                Booking.status == 'confirmed',
+                Booking.booking_date >= date_from,
+                Booking.booking_date <= date_to
+            ).group_by(func.date_trunc('week', Booking.booking_date)).order_by(func.date_trunc('week', Booking.booking_date))
+        elif group_by == 'month':
+            query = db.session.query(
+                extract('year', Booking.booking_date).label('year'),
+                extract('month', Booking.booking_date).label('month'),
+                func.sum(Booking.total_price).label('revenue')
+            ).filter(
+                Booking.pond_id.in_(pond_ids),
+                Booking.status == 'confirmed',
+                Booking.booking_date >= date_from,
+                Booking.booking_date <= date_to
+            ).group_by(extract('year', Booking.booking_date), extract('month', Booking.booking_date)).order_by(extract('year', Booking.booking_date), extract('month', Booking.booking_date))
+        elif group_by == 'year':
+            query = db.session.query(
+                extract('year', Booking.booking_date).label('year'),
+                func.sum(Booking.total_price).label('revenue')
+            ).filter(
+                Booking.pond_id.in_(pond_ids),
+                Booking.status == 'confirmed',
+                Booking.booking_date >= date_from,
+                Booking.booking_date <= date_to
+            ).group_by(extract('year', Booking.booking_date)).order_by(extract('year', Booking.booking_date))
+
+        results = query.all()
+
+        for result in results:
+            if group_by == 'day':
+                label = result.date.strftime('%d/%m/%Y')
+                value = float(result.revenue or 0)
+            elif group_by == 'week':
+                label = f"Tuần {result.date.strftime('%W/%Y')}"
+                value = float(result.revenue or 0)
+            elif group_by == 'month':
+                label = f"{int(result.month)}/{int(result.year)}"
+                value = float(result.revenue or 0)
+            elif group_by == 'year':
+                label = str(int(result.year))
+                value = float(result.revenue or 0)
+            grouped_labels.append(label)
+            grouped_values.append(value)
+
+    return render_template("owner/statistics.html",
+                          date_from=date_from,
+                          date_to=date_to,
+                          group_by=group_by,
+                          total_bookings=total_bookings,
+                          total_hours=total_hours,
+                          total_reviews=total_reviews,
+                          total_revenue=total_revenue,
+                          top_ponds=top_ponds,
+                          grouped_labels=grouped_labels,
+                          grouped_values=grouped_values)
+

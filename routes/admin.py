@@ -5,7 +5,7 @@ from flask_login import current_user, login_required
 from sqlalchemy import func
 
 from extensions import db
-from models import Booking, District, FishingPond, Payment, User
+from models import Booking, District, FishingPond, Payment, Review, User
 
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
@@ -37,6 +37,17 @@ def dashboard():
         .all()
     )
     pending_ponds = FishingPond.query.filter_by(approved=False).order_by(FishingPond.created_at.desc()).all()
+    
+    # Revenue by pond data for pie chart
+    revenue_by_pond = (
+        db.session.query(FishingPond.name, func.sum(Booking.total_price))
+        .join(Booking, Booking.pond_id == FishingPond.id)
+        .filter(Booking.status == "confirmed")
+        .group_by(FishingPond.id)
+        .order_by(func.sum(Booking.total_price).desc())
+        .all()
+    )
+    
     return render_template(
         "admin/dashboard.html",
         total_ponds=total_ponds,
@@ -45,6 +56,7 @@ def dashboard():
         total_revenue=total_revenue,
         ponds_by_district=ponds_by_district,
         pending_ponds=pending_ponds,
+        revenue_by_pond=revenue_by_pond,
     )
 
 
@@ -83,3 +95,10 @@ def toggle_approval(pond_id):
     db.session.commit()
     flash("Đã cập nhật trạng thái duyệt của hồ câu.", "success")
     return redirect(url_for("admin.ponds"))
+
+
+@admin_bp.route("/reviews")
+@admin_required
+def reviews():
+    reviews = Review.query.order_by(Review.created_at.desc()).all()
+    return render_template("admin/reviews.html", reviews=reviews)

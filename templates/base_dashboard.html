@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Dashboard{% endblock %} — Hồ Câu Hà Nội</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="dashboard-layout">
+
+    {# ===== DESKTOP SIDEBAR (fixed, hidden on mobile) ===== #}
+    <aside class="sidebar d-none d-lg-flex flex-column" id="desktopSidebar">
+        <a class="sidebar-brand" href="{{ url_for('main.index') }}">
+            <span class="brand-mark" style="flex-shrink:0">HC</span>
+            <div>
+                <div class="sidebar-brand-name">Hồ Câu HN</div>
+                <div class="sidebar-brand-sub">Quản lý hồ câu</div>
+            </div>
+        </a>
+
+        <nav class="sidebar-nav">
+            {% if current_user.is_owner %}
+                <div class="sidebar-section-label">Chủ hồ</div>
+                <a href="{{ url_for('owner.dashboard') }}"
+                   class="sidebar-link {% if request.endpoint == 'owner.dashboard' %}active{% endif %}">
+                    <i data-lucide="layout-dashboard" width="17" height="17"></i> Dashboard
+                </a>
+                <a href="{{ url_for('owner.bookings') }}"
+                   class="sidebar-link {% if request.endpoint == 'owner.bookings' %}active{% endif %}">
+                    <i data-lucide="calendar-check" width="17" height="17"></i> Đặt chỗ
+                </a>
+                <a href="{{ url_for('owner.fish_types') }}"
+                   class="sidebar-link {% if request.endpoint in ['owner.fish_types', 'owner.create_fish_type', 'owner.edit_fish_type'] %}active{% endif %}">
+                    <i data-lucide="waves" width="17" height="17"></i> Loại cá
+                </a>
+                <a href="{{ url_for('owner.activities') }}"
+                   class="sidebar-link {% if request.endpoint in ['owner.activities', 'owner.create_activity', 'owner.edit_activity'] %}active{% endif %}">
+                    <i data-lucide="activity" width="17" height="17"></i> Hoạt động câu
+                </a>
+                <a href="{{ url_for('owner.statistics') }}"
+                   class="sidebar-link {% if request.endpoint == 'owner.statistics' %}active{% endif %}">
+                    <i data-lucide="bar-chart-2" width="17" height="17"></i> Thống kê
+                </a>
+                <a href="{{ url_for('owner.reviews') }}"
+                   class="sidebar-link {% if request.endpoint == 'owner.reviews' %}active{% endif %}">
+                    <i data-lucide="star" width="17" height="17"></i> Thống kê đánh giá
+                </a>
+            {% endif %}
+
+            {% if current_user.is_admin %}
+                <div class="sidebar-section-label">Quản trị</div>
+                <a href="{{ url_for('admin.dashboard') }}"
+                   class="sidebar-link {% if request.endpoint == 'admin.dashboard' %}active{% endif %}">
+                    <i data-lucide="layout-dashboard" width="17" height="17"></i> Dashboard
+                </a>
+                <a href="{{ url_for('admin.users') }}"
+                   class="sidebar-link {% if request.endpoint == 'admin.users' %}active{% endif %}">
+                    <i data-lucide="users" width="17" height="17"></i> Người dùng
+                </a>
+                <a href="{{ url_for('admin.ponds') }}"
+                   class="sidebar-link {% if request.endpoint == 'admin.ponds' %}active{% endif %}">
+                    <i data-lucide="fish" width="17" height="17"></i> Hồ câu
+                </a>
+                <a href="{{ url_for('admin.promotions') }}"
+                   class="sidebar-link {% if request.endpoint in ['admin.promotions', 'admin.create_promotion', 'admin.edit_promotion'] %}active{% endif %}">
+                    <i data-lucide="tag" width="17" height="17"></i> Khuyến mãi
+                </a>
+                <a href="{{ url_for('admin.reviews') }}"
+                   class="sidebar-link {% if request.endpoint == 'admin.reviews' %}active{% endif %}">
+                    <i data-lucide="star" width="17" height="17"></i> Đánh giá
+                </a>
+            {% endif %}
+
+            <div class="sidebar-section-label" style="margin-top:.5rem">Khác</div>
+            <a href="{{ url_for('main.index') }}" class="sidebar-link">
+                <i data-lucide="home" width="17" height="17"></i> Trang chủ
+            </a>
+            <a href="{{ url_for('main.pond_list') }}" class="sidebar-link">
+                <i data-lucide="map" width="17" height="17"></i> Xem hồ câu
+            </a>
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="sidebar-user">
+                <div class="sidebar-user-avatar">{{ current_user.full_name[0]|upper }}</div>
+                <div style="overflow:hidden;min-width:0">
+                    <div class="sidebar-user-name">{{ current_user.full_name }}</div>
+                    <div class="sidebar-user-role">
+                        {% if current_user.is_admin %}Admin
+                        {% elif current_user.is_owner %}Chủ hồ
+                        {% else %}Khách hàng{% endif %}
+                    </div>
+                </div>
+            </div>
+            <a href="{{ url_for('auth.logout') }}" class="sidebar-link sidebar-link-danger">
+                <i data-lucide="log-out" width="17" height="17"></i> Đăng xuất
+            </a>
+        </div>
+    </aside>
+
+    {# ===== MOBILE OFFCANVAS SIDEBAR ===== #}
+    <div class="offcanvas sidebar-offcanvas offcanvas-start" tabindex="-1" id="mobileSidebar" aria-labelledby="mobileSidebarLabel">
+        <div class="offcanvas-header" style="border-bottom:1px solid rgba(255,255,255,0.07);padding:1.1rem 1.25rem">
+            <div class="d-flex align-items-center gap-2">
+                <span class="brand-mark" style="flex-shrink:0">HC</span>
+                <span class="sidebar-brand-name" id="mobileSidebarLabel">Hồ Câu HN</span>
+            </div>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Đóng"></button>
+        </div>
+        <div class="offcanvas-body p-0 d-flex flex-column">
+            <nav class="sidebar-nav">
+                {% if current_user.is_owner %}
+                    <div class="sidebar-section-label">Chủ hồ</div>
+                    <a href="{{ url_for('owner.dashboard') }}"
+                       class="sidebar-link {% if request.endpoint == 'owner.dashboard' %}active{% endif %}">
+                        <i data-lucide="layout-dashboard" width="17" height="17"></i> Dashboard
+                    </a>
+                    <a href="{{ url_for('owner.bookings') }}"
+                       class="sidebar-link {% if request.endpoint == 'owner.bookings' %}active{% endif %}">
+                        <i data-lucide="calendar-check" width="17" height="17"></i> Đặt chỗ
+                    </a>
+                    <a href="{{ url_for('owner.fish_types') }}"
+                       class="sidebar-link {% if request.endpoint in ['owner.fish_types', 'owner.create_fish_type', 'owner.edit_fish_type'] %}active{% endif %}">
+                        <i data-lucide="waves" width="17" height="17"></i> Loại cá
+                    </a>
+                    <a href="{{ url_for('owner.activities') }}"
+                       class="sidebar-link {% if request.endpoint in ['owner.activities', 'owner.create_activity', 'owner.edit_activity'] %}active{% endif %}">
+                        <i data-lucide="activity" width="17" height="17"></i> Hoạt động câu
+                    </a>
+                    <a href="{{ url_for('owner.statistics') }}"
+                       class="sidebar-link {% if request.endpoint == 'owner.statistics' %}active{% endif %}">
+                        <i data-lucide="bar-chart-2" width="17" height="17"></i> Thống kê
+                    </a>
+                    <a href="{{ url_for('owner.reviews') }}"
+                       class="sidebar-link {% if request.endpoint == 'owner.reviews' %}active{% endif %}">
+                        <i data-lucide="star" width="17" height="17"></i> Thống kê đánh giá
+                    </a>
+                {% endif %}
+
+                {% if current_user.is_admin %}
+                    <div class="sidebar-section-label">Quản trị</div>
+                    <a href="{{ url_for('admin.dashboard') }}"
+                       class="sidebar-link {% if request.endpoint == 'admin.dashboard' %}active{% endif %}">
+                        <i data-lucide="layout-dashboard" width="17" height="17"></i> Dashboard
+                    </a>
+                    <a href="{{ url_for('admin.users') }}"
+                       class="sidebar-link {% if request.endpoint == 'admin.users' %}active{% endif %}">
+                        <i data-lucide="users" width="17" height="17"></i> Người dùng
+                    </a>
+                    <a href="{{ url_for('admin.ponds') }}"
+                       class="sidebar-link {% if request.endpoint == 'admin.ponds' %}active{% endif %}">
+                        <i data-lucide="fish" width="17" height="17"></i> Hồ câu
+                    </a>
+                    <a href="{{ url_for('admin.promotions') }}"
+                       class="sidebar-link {% if request.endpoint in ['admin.promotions', 'admin.create_promotion', 'admin.edit_promotion'] %}active{% endif %}">
+                        <i data-lucide="tag" width="17" height="17"></i> Khuyến mãi
+                    </a>
+                    <a href="{{ url_for('admin.reviews') }}"
+                       class="sidebar-link {% if request.endpoint == 'admin.reviews' %}active{% endif %}">
+                        <i data-lucide="star" width="17" height="17"></i> Đánh giá
+                    </a>
+                {% endif %}
+
+                <div class="sidebar-section-label" style="margin-top:.5rem">Khác</div>
+                <a href="{{ url_for('main.index') }}" class="sidebar-link">
+                    <i data-lucide="home" width="17" height="17"></i> Trang chủ
+                </a>
+                <a href="{{ url_for('main.pond_list') }}" class="sidebar-link">
+                    <i data-lucide="map" width="17" height="17"></i> Xem hồ câu
+                </a>
+            </nav>
+            <div class="sidebar-footer mt-auto">
+                <div class="sidebar-user">
+                    <div class="sidebar-user-avatar">{{ current_user.full_name[0]|upper }}</div>
+                    <div style="overflow:hidden;min-width:0">
+                        <div class="sidebar-user-name">{{ current_user.full_name }}</div>
+                        <div class="sidebar-user-role">
+                            {% if current_user.is_admin %}Admin
+                            {% elif current_user.is_owner %}Chủ hồ
+                            {% else %}Khách hàng{% endif %}
+                        </div>
+                    </div>
+                </div>
+                <a href="{{ url_for('auth.logout') }}" class="sidebar-link sidebar-link-danger">
+                    <i data-lucide="log-out" width="17" height="17"></i> Đăng xuất
+                </a>
+            </div>
+        </div>
+    </div>
+
+    {# ===== MAIN AREA ===== #}
+    <div class="dashboard-main">
+
+        <header class="topbar">
+            <button class="topbar-toggle d-lg-none"
+                    data-bs-toggle="offcanvas"
+                    data-bs-target="#mobileSidebar"
+                    aria-controls="mobileSidebar"
+                    aria-label="Mở menu">
+                <i data-lucide="menu" width="22" height="22"></i>
+            </button>
+
+            <div class="topbar-search d-none d-md-block">
+                <span class="topbar-search-icon">
+                    <i data-lucide="search" width="15" height="15"></i>
+                </span>
+                <input type="text" class="form-control" placeholder="Tìm kiếm...">
+            </div>
+
+            <div class="topbar-actions">
+                <a href="{{ url_for('main.pond_list') }}"
+                   class="btn btn-sm btn-outline-primary d-none d-sm-inline-flex">
+                    <i data-lucide="fish" width="14" height="14"></i> Hồ câu
+                </a>
+                <div class="topbar-user">
+                    <div class="topbar-avatar">{{ current_user.full_name[0]|upper }}</div>
+                    <span class="topbar-user-name d-none d-sm-block">{{ current_user.full_name }}</span>
+                </div>
+            </div>
+        </header>
+
+        <main class="dashboard-content">
+            <div class="container-fluid py-4">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-zone">
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ category }} alert-dismissible fade show border-0 shadow-sm rounded-3" role="alert">
+                                {{ message }}
+                                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+            {% block content %}{% endblock %}
+            </div>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+    <script>lucide.createIcons();</script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

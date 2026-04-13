@@ -26,18 +26,20 @@
                             </td>
                             <td>{{ booking.pond.name }}</td>
                             <td>{{ booking.booking_date.strftime("%d/%m/%Y") }}</td>
-                            <td>{{ booking.start_time }}</td>
+                            <td>{{ booking.time_range_label }}</td>
                             <td>{{ "{:,.0f}".format(booking.total_price) }} VND</td>
-                            <td><span class="badge text-bg-light">{{ booking.status }}</span></td>
+                            <td><span class="badge text-bg-light">{{ booking.status_label }}</span></td>
                             <td class="text-end">
                                 <div class="d-flex gap-2 justify-content-end flex-wrap">
                                     {% if booking.status == "pending" %}
                                         <form method="post" action="{{ url_for('owner.confirm_booking', booking_id=booking.id) }}">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button class="btn btn-sm btn-outline-success">Xác nhận</button>
                                         </form>
                                     {% endif %}
                                     {% if booking.status in ["pending", "confirmed"] %}
                                         <form method="post" action="{{ url_for('owner.cancel_booking', booking_id=booking.id) }}">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button class="btn btn-sm btn-outline-danger">Hủy</button>
                                         </form>
                                     {% endif %}

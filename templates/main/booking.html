@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Đặt chỗ{% endblock %}
 {% block content %}
 <div class="row justify-content-center">
@@ -15,7 +15,11 @@
                     </div>
                     <div class="col-md-6">
                         {{ form.start_time.label(class="form-label") }}
-                        {{ form.start_time(class="form-control", placeholder="Ví dụ: 06:30") }}
+                        {{ form.start_time(class="form-select", id="start_time") }}
+                    </div>
+                    <div class="col-md-6">
+                        {{ form.duration_hours.label(class="form-label") }}
+                        {{ form.duration_hours(class="form-select", id="duration_hours") }}
                     </div>
                     <div class="col-md-6">
                         {{ form.slot_count.label(class="form-label") }}
@@ -34,3 +38,48 @@
     </div>
 </div>
 {% endblock %}
+
+{% block extra_scripts %}
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const startTimeSelect = document.getElementById("start_time");
+        const durationSelect = document.getElementById("duration_hours");
+        const closeTimeMinutes = (() => {
+            const [hour, minute] = "{{ pond.close_time }}".split(":").map(Number);
+            return hour * 60 + minute;
+        })();
+
+        function toMinutes(timeValue) {
+            const [hour, minute] = timeValue.split(":").map(Number);
+            return hour * 60 + minute;
+        }
+
+        function updateDurationChoices() {
+            const startMinutes = toMinutes(startTimeSelect.value);
+            const maxDuration = Math.floor((closeTimeMinutes - startMinutes) / 60);
+            const previousValue = durationSelect.value;
+            durationSelect.innerHTML = "";
+
+            for (let hours = 1; hours <= maxDuration; hours += 1) {
+                const option = document.createElement("option");
+                option.value = String(hours);
+                option.textContent = `${hours} giờ`;
+                if (String(hours) === previousValue) {
+                    option.selected = true;
+                }
+                durationSelect.appendChild(option);
+            }
+
+            if (!durationSelect.value && durationSelect.options.length > 0) {
+                durationSelect.selectedIndex = 0;
+            }
+        }
+
+        if (startTimeSelect && durationSelect) {
+            startTimeSelect.addEventListener("change", updateDurationChoices);
+            updateDurationChoices();
+        }
+    });
+</script>
+{% endblock %}
+

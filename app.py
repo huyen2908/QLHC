@@ -1,7 +1,9 @@
 from flask import Flask, render_template
+import os
 
 from config import Config
-from extensions import db, login_manager
+from extensions import csrf, db, login_manager
+from models import Booking, Role
 from routes.admin import admin_bp
 from routes.auth import auth_bp
 from routes.main import main_bp
@@ -12,9 +14,11 @@ from seed import seed_data
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
+    os.makedirs(app.instance_path, exist_ok=True)
 
     db.init_app(app)
     login_manager.init_app(app)
+    csrf.init_app(app)
 
     app.register_blueprint(main_bp)
     app.register_blueprint(auth_bp)
@@ -23,9 +27,10 @@ def create_app():
 
     @app.context_processor
     def inject_globals():
-        from datetime import datetime
+        from datetime import datetime, timezone
+        from flask_wtf.csrf import generate_csrf
 
-        return {"current_year": datetime.utcnow().year}
+        return {"current_year": datetime.now(timezone.utc).year, "csrf_token": generate_csrf}
 
     @app.errorhandler(403)
     def forbidden(_error):
@@ -37,7 +42,17 @@ def create_app():
 
     with app.app_context():
         db.create_all()
-        seed_data()
+        try:
+            Role.query.first()
+            Booking.query.first()
+        except Exception:
+            # Schema mismatch, recreate
+            db.drop_all()
+            db.create_all()
+            seed_data()
+        else:
+            if not Role.query.first():
+                seed_data()
 
     return app
 

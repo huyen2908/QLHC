@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Đánh giá khách hàng{% endblock %}
+{% block content %}
+<div class="row g-4">
+    <div class="col-lg-3">
+        {% include "admin/sidebar.html" %}
+    </div>
+    <div class="col-lg-9">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h1 class="h4">Đánh giá khách hàng</h1>
+                <p class="text-muted mb-0">Xem tất cả đánh giá của khách hàng trên hệ thống.</p>
+            </div>
+        </div>
+        <div class="card border-0 shadow-sm">
+            <div class="table-responsive">
+                <table class="table table-hover mb-0 align-middle">
+                    <thead>
+                        <tr>
+                            <th>Hồ câu</th>
+                            <th>Khách</th>
+                            <th>Điểm</th>
+                            <th>Bình luận</th>
+                            <th>Trả lời chủ hồ</th>
+                            <th>Ngày</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for review in reviews %}
+                            <tr>
+                                <td>{{ review.pond.name }}</td>
+                                <td>{{ review.user.full_name }}</td>
+                                <td>
+                                    <span class="badge bg-warning">
+                                        {% for i in range(review.rating) %}⭐{% endfor %}
+                                    </span>
+                                </td>
+                                <td>
+                                    {% if review.comment %}
+                                        <small class="text-muted">{{ review.comment[:60] }}{% if review.comment|length > 60 %}...{% endif %}</small>
+                                    {% else %}
+                                        <span class="text-muted">Không có bình luận</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if review.owner_reply %}
+                                        <small class="text-success">{{ review.owner_reply[:60] }}{% if review.owner_reply|length > 60 %}...{% endif %}</small>
+                                    {% else %}
+                                        <span class="text-muted">Chưa trả lời</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ review.created_at.strftime('%d/%m/%Y %H:%M') }}</td>
+                            </tr>
+                        {% else %}
+                            <tr>
+                                <td colspan="6" class="text-center text-muted">Chưa có đánh giá nào.</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

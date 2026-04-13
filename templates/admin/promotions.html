@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Quản lý khuyến mãi{% endblock %}
+{% block content %}
+<div class="row g-4">
+    <div class="col-lg-3">
+        {% include "admin/sidebar.html" %}
+    </div>
+    <div class="col-lg-9">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h1 class="h4">Quản lý khuyến mãi</h1>
+                <p class="text-muted mb-0">Tạo, chỉnh sửa và xóa các đợt khuyến mãi cho hệ thống.</p>
+            </div>
+            <a href="{{ url_for('admin.create_promotion') }}" class="btn btn-primary">Tạo khuyến mãi mới</a>
+        </div>
+
+        <div class="card border-0 shadow-sm">
+            <div class="table-responsive">
+                <table class="table table-hover mb-0">
+                    <thead>
+                        <tr>
+                            <th>Mã</th>
+                            <th>Tên</th>
+                            <th>Giảm</th>
+                            <th>Điều kiện</th>
+                            <th>Thời gian</th>
+                            <th>Trạng thái</th>
+                            <th>Hành động</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for promotion in promotions %}
+                            <tr>
+                                <td>{{ promotion.code }}</td>
+                                <td>{{ promotion.name }}</td>
+                                <td>{{ promotion.discount_percent }}%</td>
+                                <td>
+                                    {% if promotion.condition_type == 'weekday' %}Ngày trong tuần
+                                    {% elif promotion.condition_type == 'weekend' %}Cuối tuần
+                                    {% elif promotion.condition_type == 'off_peak' %}Giờ thấp điểm
+                                    {% elif promotion.condition_type == 'slot_count' %}Tối thiểu {{ promotion.min_slots }} chỗ
+                                    {% else %}Mọi trường hợp{% endif %}
+                                </td>
+                                <td>{{ promotion.start_date.strftime('%d/%m/%Y') }} - {{ promotion.end_date.strftime('%d/%m/%Y') }}</td>
+                                <td>{{ promotion.status }}</td>
+                                <td>
+                                    <a href="{{ url_for('admin.edit_promotion', promotion_id=promotion.id) }}" class="btn btn-sm btn-outline-primary">Sửa</a>
+                                    <form method="post" action="{{ url_for('admin.delete_promotion', promotion_id=promotion.id) }}" class="d-inline-block">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger">Xóa</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        {% else %}
+                            <tr>
+                                <td colspan="7" class="text-center text-muted">Chưa có khuyến mãi nào.</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

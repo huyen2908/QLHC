@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h4 mb-3">{{ title }}</h1>
+                <form method="post" class="row g-3">
+                    {{ form.hidden_tag() }}
+                    <div class="col-md-6">
+                        {{ form.code.label(class="form-label") }}
+                        {{ form.code(class="form-control") }}
+                    </div>
+                    <div class="col-md-6">
+                        {{ form.name.label(class="form-label") }}
+                        {{ form.name(class="form-control") }}
+                    </div>
+                    <div class="col-12">
+                        {{ form.description.label(class="form-label") }}
+                        {{ form.description(class="form-control", rows="3") }}
+                    </div>
+                    <div class="col-md-4">
+                        {{ form.discount_percent.label(class="form-label") }}
+                        {{ form.discount_percent(class="form-control") }}
+                    </div>
+                    <div class="col-md-4">
+                        {{ form.start_date.label(class="form-label") }}
+                        {{ form.start_date(class="form-control") }}
+                    </div>
+                    <div class="col-md-4">
+                        {{ form.end_date.label(class="form-label") }}
+                        {{ form.end_date(class="form-control") }}
+                    </div>
+                    <div class="col-md-6">
+                        {{ form.status.label(class="form-label") }}
+                        {{ form.status(class="form-select") }}
+                    </div>
+                    <div class="col-md-6">
+                        {{ form.condition_type.label(class="form-label") }}
+                        {{ form.condition_type(class="form-select") }}
+                    </div>
+                    <div class="col-md-6">
+                        {{ form.min_slots.label(class="form-label") }}
+                        {{ form.min_slots(class="form-control") }}
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-primary">{{ form.submit.label.text }}</button>
+                        <a href="{{ url_for('admin.promotions') }}" class="btn btn-outline-secondary">Hủy</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

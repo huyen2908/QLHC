@@ -1,3 +1,4 @@
+﻿import re
 from datetime import date
 
 from flask_wtf import FlaskForm
@@ -30,7 +31,7 @@ class RegisterForm(FlaskForm):
     full_name = StringField("Họ tên", validators=[DataRequired(), Length(max=120)])
     username = StringField("Tên đăng nhập", validators=[DataRequired(), Length(max=80)])
     email = StringField("Email", validators=[DataRequired(), Email(), Length(max=120)])
-    phone = StringField("Số điện thoại", validators=[Optional(), Length(max=20)])
+    phone = StringField("Số điện thoại", validators=[DataRequired(message="Vui lòng nhập số điện thoại.")])
     role = SelectField(
         "Loại tài khoản",
         choices=[("customer", "Người dùng"), ("owner", "Chủ hồ câu")],
@@ -48,8 +49,17 @@ class RegisterForm(FlaskForm):
             raise ValidationError("Tên đăng nhập đã tồn tại.")
 
     def validate_email(self, field):
-        if User.query.filter_by(email=field.data).first():
+        email = (field.data or "").strip().lower()
+        field.data = email
+        if User.query.filter(User.email.ilike(email)).first():
             raise ValidationError("Email đã tồn tại.")
+
+    def validate_phone(self, field):
+        phone = (field.data or "").strip()
+        if not re.fullmatch(r"^\+?\d+$", phone):
+            raise ValidationError("Vui lòng chỉ nhập chữ số cho số điện thoại.")
+        if not re.fullmatch(r"^(0|\+84)(32|33|34|35|36|37|38|39|52|55|56|58|59|70|76|77|78|79|81|82|83|84|85|86|87|88|89|90|91|92|93|94|96|97|98|99)[0-9]{7}$", phone):
+            raise ValidationError("Vui lòng nhập số điện thoại hợp lệ bằng chữ số và đủ 10 số.")
 
 
 class LoginForm(FlaskForm):
@@ -80,12 +90,6 @@ class PondForm(FlaskForm):
     price_per_slot = FloatField("Giá vé", validators=[DataRequired(), NumberRange(min=0)])
     total_slots = IntegerField("Tổng số chỗ", validators=[DataRequired(), NumberRange(min=1)])
     available_slots = IntegerField("Chỗ còn trống", validators=[DataRequired(), NumberRange(min=0)])
-    status = SelectField(
-        "Trạng thái hoạt động",
-        choices=[("open", "Đang hoạt động"), ("closed", "Ngừng hoạt động")],
-        validators=[DataRequired()],
-        default="open",
-    )
     featured = BooleanField("Hồ nổi bật")
     image_url = StringField("Ảnh đại diện (URL)", validators=[Optional(), Length(max=500)])
     submit = SubmitField("Lưu")
@@ -109,41 +113,17 @@ class FishingActivityForm(FlaskForm):
     fish_type_id = SelectField("Loại cá", coerce=int, validators=[DataRequired()])
     customer_name = StringField("Tên khách", validators=[DataRequired(), Length(max=120)])
     activity_date = DateField("Ngày hoạt động", validators=[DataRequired()], default=date.today)
-    start_time = StringField("Khung giờ", validators=[DataRequired(), Length(max=20)])
+    start_time = SelectField("Khung giờ", choices=[], validators=[DataRequired()])
     duration_hours = IntegerField("Số giờ câu", validators=[DataRequired(), NumberRange(min=1)])
     catch_weight = FloatField("Khối lượng cá câu được (kg)", validators=[Optional(), NumberRange(min=0)])
     note = TextAreaField("Ghi chú", validators=[Optional(), Length(max=1000)])
     submit = SubmitField("Lưu hoạt động")
 
 
-class ReviewForm(FlaskForm):
-    rating = SelectField(
-        "Đánh giá sao",
-        coerce=int,
-        choices=[(5, "5 sao"), (4, "4 sao"), (3, "3 sao"), (2, "2 sao"), (1, "1 sao")],
-        validators=[DataRequired()],
-    )
-    comment = TextAreaField("Bình luận", validators=[DataRequired(), Length(max=1000)])
-    submit = SubmitField("Gửi đánh giá")
-
-
-class PromotionForm(FlaskForm):
-    pond_id = SelectField("Hồ câu", coerce=int, validators=[DataRequired()])
-    title = StringField("Tiêu đề khuyến mãi", validators=[DataRequired(), Length(max=150)])
-    description = TextAreaField("Mô tả", validators=[Optional(), Length(max=1000)])
-    discount_percent = FloatField("Giảm giá (%)", validators=[DataRequired(), NumberRange(min=0, max=100)])
-    start_date = DateField("Ngày bắt đầu", validators=[DataRequired()], default=date.today)
-    end_date = DateField("Ngày kết thúc", validators=[DataRequired()], default=date.today)
-    submit = SubmitField("Lưu khuyến mãi")
-
-    def validate_end_date(self, field):
-        if self.start_date.data and field.data < self.start_date.data:
-            raise ValidationError("Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu.")
-
-
 class BookingForm(FlaskForm):
     booking_date = DateField("Ngày đặt", validators=[DataRequired()], default=date.today)
-    start_time = StringField("Khung giờ", validators=[DataRequired(), Length(max=20)])
+    start_time = SelectField("Giờ bắt đầu", choices=[], validators=[DataRequired()])
+    duration_hours = SelectField("Số tiếng câu", choices=[], coerce=int, validators=[DataRequired()])
     slot_count = IntegerField("Số lượng chỗ", validators=[DataRequired(), NumberRange(min=1)])
     note = TextAreaField("Ghi chú", validators=[Optional(), Length(max=1000)])
     submit = SubmitField("Đặt chỗ")
@@ -151,3 +131,18 @@ class BookingForm(FlaskForm):
     def validate_booking_date(self, field):
         if field.data < date.today():
             raise ValidationError("Ngày đặt phải từ hôm nay trở đi.")
+
+
+class ReviewForm(FlaskForm):
+    rating = SelectField(
+        "Đánh giá (1-5 sao)",
+        choices=[(str(i), str(i) + " sao") for i in range(1, 6)],
+        coerce=str,
+        validators=[DataRequired()],
+    )
+    comment = TextAreaField(
+        "Bình luận",
+        validators=[Optional(), Length(min=10, max=1000, message="Bình luận phải từ 10-1000 ký tự")]
+    )
+    submit = SubmitField("Gửi đánh giá")
+

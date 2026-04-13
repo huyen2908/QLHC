@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Đánh giá hồ câu - {{ pond.name }}{% endblock %}
+
+{% block content %}
+<div class="container my-5">
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+            <div class="card shadow-sm">
+                <div class="card-header bg-primary text-white">
+                    <h4 class="mb-0">Đánh giá hồ câu: {{ pond.name }}</h4>
+                </div>
+                <div class="card-body">
+                    <form method="POST" novalidate>
+                        {{ form.hidden_tag() }}
+
+                        <div class="mb-3">
+                            <label for="rating" class="form-label fw-bold">Đánh giá sao *</label>
+                            <select class="form-select {% if form.rating.errors %}is-invalid{% endif %}"
+                                    id="rating" name="rating" required>
+                                <option value="">-- Chọn mức đánh giá --</option>
+                                {% for value, label in form.rating.choices %}
+                                    <option value="{{ value }}" {% if form.rating.data == value %}selected{% endif %}>
+                                        {{ label }}
+                                    </option>
+                                {% endfor %}
+                            </select>
+                            {% if form.rating.errors %}
+                                <div class="invalid-feedback d-block">
+                                    {% for error in form.rating.errors %}{{ error }}{% endfor %}
+                                </div>
+                            {% endif %}
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="comment" class="form-label fw-bold">Bình luận</label>
+                            <textarea class="form-control {% if form.comment.errors %}is-invalid{% endif %}"
+                                      id="comment" name="comment" rows="5" placeholder="Chia sẻ trải nghiệm của bạn về hồ câu này...">{{ form.comment.data or '' }}</textarea>
+                            <small class="form-text text-muted">Từ 10-1000 ký tự</small>
+                            {% if form.comment.errors %}
+                                <div class="invalid-feedback d-block">
+                                    {% for error in form.comment.errors %}{{ error }}{% endfor %}
+                                </div>
+                            {% endif %}
+                        </div>
+
+                        <div class="d-grid gap-2 d-md-flex justify-content-md-between">
+                            {{ form.submit(class="btn btn-primary btn-lg") }}
+                            <a href="{{ url_for('main.pond_detail', pond_id=pond.id) }}" class="btn btn-secondary btn-lg">Quay lại</a>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Thông tin hồ câu -->
+            <div class="card mt-4 shadow-sm">
+                <div class="card-body">
+                    <h5 class="card-title">Thông tin hồ câu</h5>
+                    <div class="row">
+                        <div class="col-md-6">
+                            <p><strong>Địa chỉ:</strong> {{ pond.address }}</p>
+                            <p><strong>Quận/Huyện:</strong> {{ pond.district.name }}</p>
+                        </div>
+                        <div class="col-md-6">
+                            <p><strong>Loại hình câu:</strong> {{ pond.fishing_type }}</p>
+                            <p><strong>Giá vé:</strong> {{ "{:,.0f}".format(pond.price_per_slot) }} VND</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+

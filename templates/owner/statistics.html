@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}Thống kê hồ câu{% endblock %}
+{% block content %}
+<div class="row g-4">
+    <div class="col-lg-12">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h1 class="h4">Báo cáo thống kê</h1>
+                <p class="text-muted mb-0">Xem doanh thu, lượt đặt, giờ câu, đánh giá và so sánh theo ngày, tuần, tháng, năm.</p>
+            </div>
+            <a href="{{ url_for('owner.dashboard') }}" class="btn btn-outline-secondary">Quay lại dashboard</a>
+        </div>
+    </div>
+</div>
+<div class="row g-4 mb-4">
+    <div class="col-lg-12">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <form method="get" class="row g-3 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label">Từ ngày</label>
+                        <input type="date" name="date_from" class="form-control" value="{{ date_from.isoformat() }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Đến ngày</label>
+                        <input type="date" name="date_to" class="form-control" value="{{ date_to.isoformat() }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Thống kê theo</label>
+                        <select class="form-select" name="group_by">
+                            <option value="day" {% if group_by == 'day' %}selected{% endif %}>Ngày</option>
+                            <option value="week" {% if group_by == 'week' %}selected{% endif %}>Tuần</option>
+                            <option value="month" {% if group_by == 'month' %}selected{% endif %}>Tháng</option>
+                            <option value="year" {% if group_by == 'year' %}selected{% endif %}>Năm</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
+                        <button type="submit" class="btn btn-primary w-100">Cập nhật</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="row g-4">
+    <div class="col-lg-3 col-md-6">
+        <div class="stat-card">
+            <span class="stat-label">Tổng lượt đặt chỗ</span>
+            <h2>{{ total_bookings }}</h2>
+        </div>
+    </div>
+    <div class="col-lg-3 col-md-6">
+        <div class="stat-card">
+            <span class="stat-label">Tổng số giờ câu</span>
+            <h2>{{ total_hours }}</h2>
+        </div>
+    </div>
+    <div class="col-lg-3 col-md-6">
+        <div class="stat-card">
+            <span class="stat-label">Tổng đánh giá</span>
+            <h2>{{ total_reviews }}</h2>
+        </div>
+    </div>
+    <div class="col-lg-3 col-md-6">
+        <div class="stat-card">
+            <span class="stat-label">Tổng doanh thu</span>
+            <h2>{{ "{:,.0f}".format(total_revenue) }} VND</h2>
+        </div>
+    </div>
+</div>
+<div class="row g-4 mt-1">
+    <div class="col-lg-8">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h2 class="h5 mb-3">Doanh thu theo lịch</h2>
+                <canvas id="statsChart" height="240"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h2 class="h5 mb-3">Top hồ nổi bật</h2>
+                <div class="list-group list-group-flush">
+                    {% for pond in top_ponds %}
+                        <div class="list-group-item px-0 d-flex justify-content-between">
+                            <span>{{ pond.name }}</span>
+                            <strong>{{ "{:,.0f}".format(pond.revenue) }} VND</strong>
+                        </div>
+                    {% else %}
+                        <div class="text-muted">Chưa có dữ liệu doanh thu.</div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="row g-4 mt-1">
+    <div class="col-lg-12">
+        <div class="card border-0 shadow-sm">
+            <div class="card-body p-4">
+                <h2 class="h5 mb-3">Chi tiết thống kê</h2>
+                <div class="table-responsive">
+                    <table class="table table-borderless mb-0">
+                        <thead>
+                            <tr>
+                                <th>Khoảng</th>
+                                <th>Doanh thu</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for label, value in grouped_labels|zip(grouped_values) %}
+                                <tr>
+                                    <td>{{ label }}</td>
+                                    <td>{{ "{:,.0f}".format(value) }} VND</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+    const ctx = document.getElementById('statsChart');
+    if (ctx) {
+        new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: {{ grouped_labels|tojson }},
+                datasets: [{
+                    label: 'Doanh thu',
+                    data: {{ grouped_values|tojson }},
+                    backgroundColor: 'rgba(13, 110, 253, 0.7)',
+                }],
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: { display: false },
+                },
+                scales: {
+                    y: { beginAtZero: true, ticks: { callback: value => new Intl.NumberFormat('vi-VN').format(value) } }
+                }
+            }
+        });
+    }
+</script>
+{% endblock %}

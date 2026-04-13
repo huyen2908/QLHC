@@ -296,6 +296,11 @@ def cancel_booking(booking_id):
         flash("Don dat cho khong con hop le de huy.", "warning")
         return redirect(url_for("main.booking_history"))
 
+    if booking.status == "confirmed":
+        booking.pond.available_slots = min(
+            booking.pond.available_slots + booking.slot_count,
+            booking.pond.total_slots,
+        )
     booking.status = "cancelled"
     if booking.payment:
         booking.payment.status = "refunded"

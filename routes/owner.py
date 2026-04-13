@@ -512,6 +512,7 @@ def confirm_booking(booking_id):
         db.session.commit()
         flash("Không thể xác nhận đơn vì khung giờ này không còn đủ chỗ. Đơn đã được từ chối.", "warning")
         return redirect(url_for("owner.bookings"))
+    booking.pond.available_slots = max(booking.pond.available_slots - booking.slot_count, 0)
     booking.status = "confirmed"
     booking.confirmed_at = datetime.now(timezone.utc)
     if booking.payment:
@@ -529,6 +530,11 @@ def cancel_booking(booking_id):
     booking = Booking.query.get_or_404(booking_id)
     if booking.pond.owner_id != current_user.id:
         abort(403)
+    if booking.status == "confirmed":
+        booking.pond.available_slots = min(
+            booking.pond.available_slots + booking.slot_count,
+            booking.pond.total_slots,
+        )
     booking.status = "owner_cancelled"
     if booking.payment:
         booking.payment.status = "refunded"
